@@ -188,7 +188,7 @@ proc cborUnpackObjectArray[T](s: Stream, val: var T) {.inline, cborRaises, cborT
       s.cborUnpack undistinctUnpack(field)
       inc i
     # consume break
-    let b = s.readCborChar()
+    let b = s.readExactChar()
     if uint8(ord(b)) != 0xff'u8:
       failCbor(CborInvalidHeaderError, "missing break in indefinite array")
   else:
@@ -206,7 +206,7 @@ proc cborUnpackObjectMap[T](s: Stream, val: var T) {.inline, cborRaises, cborTem
   if ai == AiIndef:
     while true:
       let pos = cborIO(s.getPosition())
-      let b = s.readCborChar()
+      let b = s.readExactChar()
       if uint8(ord(b)) == 0xff'u8: break
       cborIO(s.setPosition(pos))
       var key = default(string)

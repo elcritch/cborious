@@ -79,13 +79,21 @@ template readNumber(s: Stream, T: typedesc, nimReader: untyped): untyped {.cborT
   else:
     nimReader
 
-proc readCborChar*(s: Stream): char {.cborRaises.} =
+proc readExactChar*(s: Stream): char {.cborRaises.} =
+  ## Read one byte and signal end of input if the stream is exhausted.
   when defined(nimony):
     result = '\0'
     if cborIO(s.readData(addr result, 1)) != 1:
       failCbor(CborEndOfBufferError, "unexpected end of CBOR input")
   else:
-    result = s.readChar()
+    when nimvm:
+      var buf = " "
+      if s.readDataStr(buf, 0 .. 0) != 1:
+        raise newException(IOError, "unexpected end of CBOR input")
+      result = buf[0]
+    else:
+      if s.readData(addr result, 1) != 1:
+        raise newException(IOError, "unexpected end of CBOR input")
 
 proc checkRemaining*(s: Stream, minimum: int) {.cborRaises.} =
   if s of StringStream and minimum > StringStream(s).data.len - cborIO(s.getPosition()):

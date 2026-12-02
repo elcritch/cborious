@@ -118,7 +118,7 @@ proc cborPack*(s: Stream, val: float64) {.cborRaises.} =
 # ---- Decoding ----
 
 proc readInitial*(s: Stream): tuple[major: CborMajor, ai: uint8] {.cborRaises.} =
-  let b = uint8(ord(s.readCborChar()))
+  let b = uint8(ord(s.readExactChar()))
   result = (CborMajor(b shr 5), b and 0x1f)
 
 proc readAddInfo*(s: Stream, ai: uint8): uint64 {.cborRaises.} =
@@ -126,7 +126,7 @@ proc readAddInfo*(s: Stream, ai: uint8): uint64 {.cborRaises.} =
   if ai < 24'u8:
     result = uint64(ai)
   elif ai == 24'u8:
-    result = uint64(uint8(s.readCborChar()))
+    result = uint64(uint8(s.readExactChar()))
   elif ai == 25'u8:
     result = uint64(s.unstore16())
   elif ai == 26'u8:
@@ -382,7 +382,7 @@ proc readChunk(s: Stream, majExpected: CborMajor, ai: uint8): string {.cborRaise
     var acc = ""
     while true:
       let pos = cborIO(s.getPosition())
-      let b = s.readCborChar()
+      let b = s.readExactChar()
       if uint8(ord(b)) == 0xff'u8: # break
         break
       cborIO(s.setPosition(pos))
@@ -447,7 +447,7 @@ proc cborUnpack*[T](s: Stream, val: var seq[T]) {.cborRaises, cborTemplate.} =
     else: val.setLen(0)
     while true:
       let pos = cborIO(s.getPosition())
-      let b = s.readCborChar()
+      let b = s.readExactChar()
       if uint8(ord(b)) == 0xff'u8: break
       cborIO(s.setPosition(pos))
       var item = decodeInitialValue(T)
@@ -480,7 +480,7 @@ proc unpackMap[K, V; M: Table[K, V] | OrderedTable[K, V]](
   if ai == AiIndef:
     while true:
       let pos = cborIO(s.getPosition())
-      let b = s.readCborChar()
+      let b = s.readExactChar()
       if uint8(ord(b)) == 0xff'u8: break
       cborIO(s.setPosition(pos))
       var k = decodeInitialValue(K)
@@ -518,7 +518,7 @@ proc skipIndefChunks(s: Stream, majExpected: CborMajor) {.cborRaises.} =
   ## Skip chunks of an indefinite-length byte/text string until break (0xff).
   while true:
     let pos = cborIO(s.getPosition())
-    let b = s.readCborChar()
+    let b = s.readExactChar()
     if uint8(ord(b)) == 0xff'u8:
       break
     cborIO(s.setPosition(pos))
@@ -544,7 +544,7 @@ proc skipCborMsg*(s: Stream) {.cborRaises.} =
     if ai == AiIndef:
       while true:
         let pos = cborIO(s.getPosition())
-        let b = s.readCborChar()
+        let b = s.readExactChar()
         if uint8(ord(b)) == 0xff'u8: break
         cborIO(s.setPosition(pos))
         s.skipCborMsg()
@@ -558,7 +558,7 @@ proc skipCborMsg*(s: Stream) {.cborRaises.} =
     if ai == AiIndef:
       while true:
         let pos = cborIO(s.getPosition())
-        let b = s.readCborChar()
+        let b = s.readExactChar()
         if uint8(ord(b)) == 0xff'u8: break
         cborIO(s.setPosition(pos))
         s.skipCborMsg() # key
@@ -575,7 +575,7 @@ proc skipCborMsg*(s: Stream) {.cborRaises.} =
     s.skipCborMsg()              # skip tagged item
   of CborMajor.Simple:
     case ai
-    of 24'u8: discard s.readCborChar()
+    of 24'u8: discard s.readExactChar()
     of 25'u8: discard s.unstore16()
     of 26'u8: discard s.unstore32()
     of 27'u8: discard s.unstore64()
@@ -687,7 +687,7 @@ proc cborUnpack*[T](s: Stream, val: var set[T]) {.cborRaises, cborTemplate.} =
   if ai == AiIndef:
     while true:
       let pos = cborIO(s.getPosition())
-      let b = s.readCborChar()
+      let b = s.readExactChar()
       if uint8(ord(b)) == 0xff'u8: break
       cborIO(s.setPosition(pos))
       var x = default(T)
