@@ -246,8 +246,9 @@ proc readExactStr*(s: Stream, length: int, str: var string) {.cborRaises.} =
       failCbor(CborInvalidArgError, "negative CBOR string length")
   s.checkRemaining(length)
   when defined(nimony):
-    cborIO(readStr(s, length, str))
-    if str.len != length:
+    # readDataStr synchronizes Nimony's cached prefix after writing heap strings.
+    str.setLen(length)
+    if length > 0 and cborIO(s.readDataStr(str, 0 ..< length)) != length:
       failCbor(CborEndOfBufferError, "truncated CBOR string")
   else:
     readStr(s, length, str)

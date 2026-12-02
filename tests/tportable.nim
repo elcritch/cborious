@@ -1,4 +1,5 @@
 import cborious
+import std/hashes
 
 when defined(nimony):
   import std/[assertions, syncio]
@@ -33,10 +34,19 @@ else:
     expect kind:
       body
 
-type WindowPlacement = object
-  window: uint64
-  x, y: int
-  width, height: int
+type
+  WindowPlacement = object
+    window: uint64
+    x, y: int
+    width, height: int
+
+  WindowMetadata = object
+    appId: string
+    providerIdentifier: string
+
+  WindowInventory = object
+    version: uint32
+    windows: seq[WindowMetadata]
 
 let placement = WindowPlacement(window: 23, x: -1, y: 1, width: 640, height: 480)
 const placementBytes = "\x85\x17\x20\x01\x19\x02\x80\x19\x01\xe0"
@@ -84,6 +94,22 @@ checkCase "public round-trip and canonical object array and map bytes":
   assert fromCbor(canonical, WindowPlacement) == placement
   assert toCbor(@[placement]) == "\x81" & placementBytes
   assert fromCbor("\x81" & placementBytes, seq[WindowPlacement]) == @[placement]
+
+checkCase "heap strings retain equality and hashing in nested canonical objects":
+  let app = "org.codeberg.dnkl.foot"
+  let bytes = "\x76org.codeberg.dnkl.foot"
+  let decodedApp = fromCbor(bytes, string)
+  assert decodedApp == app
+  assert hash(decodedApp) == hash(app)
+  assert toCbor(decodedApp) == bytes
+  let inventory = WindowInventory(version: 1, windows: @[
+    WindowMetadata(appId: app, providerIdentifier: "acme.display.integration"),
+  ])
+  let encoding = toCbor(inventory, {CborObjToMap, CborCanonical})
+  let expected = "\xa2\x67version\x01\x67windows\x81\xa2\x65appId" & bytes &
+    "\x72providerIdentifier\x78\x18acme.display.integration"
+  assert encoding == expected
+  assert fromCbor(encoding, WindowInventory) == inventory
 
 checkCase "streaming preserves boundaries between successive values":
   let stream = CborStream.init()
