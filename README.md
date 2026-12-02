@@ -1,6 +1,6 @@
 # CBORious
 
-CBORious is a fast, standards-compliant CBOR (Concise Binary Object Representation) library for Nim 2.x. It offers streaming, deterministic and canonical encodings, and compile-time derivation of serializers inspired by msgpack4nim.
+CBORious is a fast, standards-compliant CBOR (Concise Binary Object Representation) library for Nim 2.x with core codec support on Nimony. It offers streaming, deterministic and canonical encodings, and compile-time derivation of serializers inspired by msgpack4nim.
 
 If you're unfamiliar with CBOR checkout the [CBOR Book](https://cborbook.com/introduction/introduction.html)!
 
@@ -17,7 +17,7 @@ If you're unfamiliar with CBOR checkout the [CBOR Book](https://cborbook.com/int
 - Typed Arrays: [RFC8746](https://www.ietf.org/rfc/rfc8746.html)
 
 ## Installation
-Requires Nim >= 2.0.14.
+The Nimble package requires Nim >= 2.0.14. For Nimony 0.6.4, add this checkout's `src` directory to the compiler search path with `--path:src`.
 
 ```bash
 atlas use https://github.com/elcritch/cborious 
@@ -37,6 +37,30 @@ type Msg = object
 let enc = toCbor(Msg(greeting: "hi", value: 42))
 let dec = fromCbor(enc, Msg)
 assert dec.value == 42
+```
+
+### Nimony
+
+The portable suite checks the public `toCbor`, `fromCbor`, `pack`, and `unpack`
+APIs with integers, booleans, text, byte strings, sequences, plain objects, and reference objects.
+It compares the encoded bytes on both compilers, including canonical object
+maps. Nimony callers declare `{.raises: CborException.}` or handle that
+exception in a `try` block. Truncated input reports `CborEndOfBufferError` on
+Nimony. CBOR null and undefined clear a nullable reference. Decoding either into
+a non-null reference raises `CborInvalidHeaderError`. Callers can catch these
+errors and continue. The portable suite covers the core codec. Optional JSON, EDN,
+date/time, typed arrays, and distinct fields remain covered by the Nim 2
+suite. Holey-enum validation uses Nim 2's enum utilities.
+
+```nim
+import std/[assertions, syncio]
+import cborious
+
+try:
+  let encoded = toCbor(@[1, 2, 3])
+  assert fromCbor(encoded, seq[int]) == @[1, 2, 3]
+except CborException as error:
+  quit error.msg, 1
 ```
 
 ### Streaming with `CborStream`
@@ -95,6 +119,13 @@ Run the full test suite:
 
 ```bash
 nim test
+```
+
+Run the portable suite with the pinned Nimony 0.6.4 compiler:
+
+```bash
+mkdir -p build/nimony
+nimony c -r --path:src --nimcache:build/nimony/cache --outdir:build/nimony tests/tportable.nim
 ```
 
 ## Documentation

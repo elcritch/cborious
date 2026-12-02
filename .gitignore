@@ -14,3 +14,4 @@ nimble.develop
 nimble.paths
 deps
 .nimcache
+/build/

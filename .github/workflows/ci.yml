@@ -25,3 +25,24 @@ jobs:
       - run: atlas install --feature:test
       - run: nim test
       - run: nim docs
+
+  nimony:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nimony 0.6.4
+        run: |
+          cd "$RUNNER_TEMP"
+          release=0.6.4-0c75778f9
+          archive="nimony-$release-linux_amd64.tar.xz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/nim-lang/nimony-website/releases/download/nightly-$release/$archive"
+          printf '%s  %s\n' 8e995b7fadf288c75d298821525a1ce9c6314755b20e65bac6f0e781cf1d74cf \
+            "$archive" | sha256sum -c -
+          tar -xf "$archive"
+          "$RUNNER_TEMP/nimony/bin/nimony" --version
+      - name: Run the portable CBOR tests
+        run: |
+          mkdir -p build/nimony
+          "$RUNNER_TEMP/nimony/bin/nimony" c -r --path:src \
+            --nimcache:build/nimony/cache --outdir:build/nimony tests/tportable.nim
