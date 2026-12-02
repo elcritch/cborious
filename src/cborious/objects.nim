@@ -28,6 +28,7 @@ when not defined(nimony):
 import std/algorithm
 
 import ./types
+import ./private/decodeinit
 include ./effects
 import ./stream
 import ./cbor
@@ -191,7 +192,7 @@ proc cborUnpackObjectArray[T](s: Stream, val: var T) {.inline, cborRaises, cborT
     if uint8(ord(b)) != 0xff'u8:
       failCbor(CborInvalidHeaderError, "missing break in indefinite array")
   else:
-    let n = int(s.readAddInfo(ai))
+    let n = s.readLength(ai)
     if n != count:
       failCbor(CborInvalidHeaderError, "object/tuple len mismatch")
     for field in fields(val):
@@ -222,7 +223,7 @@ proc cborUnpackObjectMap[T](s: Stream, val: var T) {.inline, cborRaises, cborTem
       if not matched:
         s.skipCborMsg()
   else:
-    let n = int(s.readAddInfo(ai))
+    let n = s.readLength(ai)
     var i = 0
     while i < n:
       var key = default(string)
@@ -276,9 +277,9 @@ proc isNullOrUndef(s: Stream): bool {.cborRaises.} =
   cborIO(s.setPosition(pos))
   result = (m == CborMajor.Simple and (ai == 22'u8 or ai == 23'u8))
 
-proc cborPack*[T](s: Stream, val: ref T) {.cborRaises, cborTemplate.} =
+proc cborPack*[T: ref](s: Stream, val: T) {.cborRaises, cborTemplate.} =
   ## Canonical: encode nil ref as CBOR null, otherwise encode the pointee.
-  if isNil(val): s.cborPackNull()
+  if val == nil: s.cborPackNull()
   else: s.cborPack(val[])
 
 proc cborPack*[T](s: Stream, val: ptr T) {.cborRaises, cborTemplate.} =
@@ -289,11 +290,19 @@ proc cborPack*[T](s: Stream, val: ptr T) {.cborRaises, cborTemplate.} =
 proc cborUnpack*[T: ref](s: Stream, val: var T) {.cborRaises, cborTemplate.} =
   ## Unpack into a Nim ref type, treating CBOR null/undefined as nil.
   if s.isNullOrUndef():
-    # Consume the simple value
     discard s.readInitialSkippingTags()
-    return
-  if isNil(val): new(val)
-  s.cborUnpack(val[])
+    when requiresReferent(T):
+      failCbor(CborInvalidHeaderError, "null or undefined for a non-null reference")
+    else:
+      val = nil
+  elif val != nil:
+    s.cborUnpack(val[])
+  else:
+    type Pointee = typeof(val[])
+    var fresh: ref Pointee
+    new(fresh)
+    s.cborUnpack(fresh[])
+    val = fresh
 
 proc cborUnpack*[T](s: Stream, val: var ptr T) {.cborRaises, cborTemplate.} =
   ## Unpack into a Nim ptr type, treating CBOR null/undefined as nil.

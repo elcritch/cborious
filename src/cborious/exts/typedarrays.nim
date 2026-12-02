@@ -622,7 +622,7 @@ proc parseTypedNumberTag*(tag: CborTag): TypedNumberInfo =
   ##   - e = 0 for big endian, 1 for little endian
   ##   - ll in {0,1,2,3} selects the length per Table 1.
   ##
-  ## The number of bytes per element is 2**(f + ll); bits is 8 * bytes.
+  ## Each element occupies ``2**(f + ll)`` bytes, or eight times that many bits.
   ##
   ## For uint8/sint8, endianness is redundant; tag 76 (little-endian
   ## sint8) is reserved and rejected.  Tag 68 (little-endian uint8) is

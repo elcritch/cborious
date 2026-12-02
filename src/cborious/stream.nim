@@ -213,6 +213,29 @@ else:
         {.error: "unsupported size: " & $(sizeof(T)).}
 
 
+when defined(nimony) or (not defined(js) and not defined(nimscript)):
+  proc writeCborData(s: Stream, buffer: pointer, count: int) {.nimcall, canRaise, tags: [WriteIOEffect].} =
+    if count <= 0: return
+    when defined(nimony):
+      if s == nil: raise IOError
+    let stream = CborStream(s)
+    let pos = stream.getPosition()
+    when defined(nimony):
+      if count > high(int) - pos: raise OutOfMemError
+    let past = pos + count
+    when defined(nimony):
+      # beginStore sets the string length, including on an overwrite after a seek.
+      let dest = beginStore(stream.data, max(stream.data.len, past), pos)
+      if dest == nil: raise OutOfMemError
+      copyMem(dest, buffer, count)
+      endStore(stream.data)
+    else:
+      # An input string may point at a read-only literal on Nim 2.
+      if past > stream.data.len: stream.data.setLen(past)
+      else: prepareMutation(stream.data)
+      copyMem(addr stream.data[pos], buffer, count)
+    stream.setPosition(past)
+
 proc init*(x: typedesc[CborStream], data: sink string, encodingMode = defaultCborEncodingMode): CborStream =
   ## Initialize a CborStream backed by the provided string buffer.
   result = CborStream(data: data)
@@ -225,14 +248,18 @@ proc init*(x: typedesc[CborStream], data: sink string, encodingMode = defaultCbo
   when defined(nimony):
     result.readDataImpl = ss.readDataImpl
     result.peekDataImpl = ss.peekDataImpl
-    result.writeDataImpl = ss.writeDataImpl
+    result.writeDataImpl = writeCborData
   else:
     when nimvm:
       discard
     else:
       result.readDataImpl = ss.readDataImpl
       result.peekDataImpl = ss.peekDataImpl
-      result.writeDataImpl = ss.writeDataImpl
+      when not defined(js) and not defined(nimscript):
+        if result.data.len > 0: result.writeDataImpl = writeCborData
+        else: result.writeDataImpl = ss.writeDataImpl
+      else:
+        result.writeDataImpl = ss.writeDataImpl
   result.encodingMode = {}
 
 proc init*(x: typedesc[CborStream], cap: int = 0): CborStream =

@@ -4,6 +4,7 @@
 
 ## Public re-exports and msgpack4nim-style API for CBOR encode/decode
 import cborious/[types, stream, cbor, objects]
+import cborious/private/decodeinit
 include cborious/effects
 
 export stream, types, cbor, objects
@@ -12,7 +13,7 @@ export stream, types, cbor, objects
 proc unpack*[T](s: CborStream, val: var T) {.cborRaises, cborTemplate.} = s.cborUnpack(val)
 
 proc unpack*[T](s: CborStream, val: typedesc[T]): T {.inline, cborRaises, cborTemplate.} =
-  result = default(T)
+  result = decodeInitialValue(T)
   unpack(s, result)
 
 # # Generic pack wrapper matching msgpack4nim patterns
@@ -38,5 +39,4 @@ proc fromCbor*[T](data: sink string, val: typedesc[T], encodingMode = defaultCbo
   var s = CborStream.init(data)
   s.encodingMode = encodingMode
   cborIO(s.setPosition(0))
-  result = default(T)
-  s.unpack(result)
+  result = s.unpack(val)

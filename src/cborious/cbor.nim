@@ -1,4 +1,5 @@
 import ./types
+import ./private/decodeinit
 include ./effects
 import ./stream
 import std/tables
@@ -135,7 +136,7 @@ proc readAddInfo*(s: Stream, ai: uint8): uint64 {.cborRaises.} =
   else:
     failCbor(CborInvalidHeaderError, "invalid integer additional info")
 
-proc readLength(s: Stream, ai: uint8): int {.cborRaises.} =
+proc readLength*(s: Stream, ai: uint8): int {.inline, cborRaises.} =
   let length = s.readAddInfo(ai)
   if length > uint64(high(int)):
     failCbor(CborOverflowError, "CBOR length does not fit int")
@@ -436,25 +437,30 @@ proc cborUnpack*[T](s: Stream, val: var seq[T]) {.cborRaises, cborTemplate.} =
       val = nil
       return
     else:
-      val.setLen(0)
+      val = @[]
       return
   if major != CborMajor.Array:
     failCbor(CborInvalidHeaderError, "expected array")
   if ai == AiIndef:
     # Grow until break
-    val.setLen(0)
+    when defined(nimony): val.shrink(0)
+    else: val.setLen(0)
     while true:
       let pos = cborIO(s.getPosition())
       let b = s.readCborChar()
       if uint8(ord(b)) == 0xff'u8: break
       cborIO(s.setPosition(pos))
-      var item = default(T)
+      var item = decodeInitialValue(T)
       s.cborUnpack(item)
       val.add(item)
   else:
     let n = s.readLength(ai)
     s.checkRemaining(n)
-    val.setLen(n)
+    when requiresReferent(T):
+      val.shrink(min(val.len, n))
+      while val.len < n: val.add(decodeInitialValue(T))
+    else:
+      val.setLen(n)
     var i = 0
     while i < n:
       s.cborUnpack(val[i])
@@ -477,18 +483,17 @@ proc unpackMap[K, V; M: Table[K, V] | OrderedTable[K, V]](
       let b = s.readCborChar()
       if uint8(ord(b)) == 0xff'u8: break
       cborIO(s.setPosition(pos))
-      var k = default(K)
-      var v = default(V)
+      var k = decodeInitialValue(K)
+      var v = decodeInitialValue(V)
       s.cborUnpack(k)
       s.cborUnpack(v)
       val[k] = v
   else:
-    let n = int(s.readAddInfo(ai))
-    if n < 0: failCbor(CborInvalidHeaderError, "negative length")
+    let n = s.readLength(ai)
     var i = 0
     while i < n:
-      var k = default(K)
-      var v = default(V)
+      var k = decodeInitialValue(K)
+      var v = decodeInitialValue(V)
       s.cborUnpack(k)
       s.cborUnpack(v)
       val[k] = v
@@ -520,7 +525,7 @@ proc skipIndefChunks(s: Stream, majExpected: CborMajor) {.cborRaises.} =
     let (m2, ai2) = s.readInitial()
     if m2 != majExpected or ai2 == AiIndef:
       failCbor(CborInvalidHeaderError, "invalid chunk in indefinite item")
-    let n = int(s.readAddInfo(ai2))
+    let n = s.readLength(ai2)
     discard s.readExactStr(n)
 
 proc skipCborMsg*(s: Stream) {.cborRaises.} =
@@ -533,7 +538,7 @@ proc skipCborMsg*(s: Stream) {.cborRaises.} =
     if ai == AiIndef:
       s.skipIndefChunks(major)
     else:
-      let n = int(s.readAddInfo(ai))
+      let n = s.readLength(ai)
       discard s.readExactStr(n)
   of CborMajor.Array:
     if ai == AiIndef:
@@ -544,7 +549,7 @@ proc skipCborMsg*(s: Stream) {.cborRaises.} =
         cborIO(s.setPosition(pos))
         s.skipCborMsg()
     else:
-      let n = int(s.readAddInfo(ai))
+      let n = s.readLength(ai)
       var i = 0
       while i < n:
         s.skipCborMsg()
@@ -559,7 +564,7 @@ proc skipCborMsg*(s: Stream) {.cborRaises.} =
         s.skipCborMsg() # key
         s.skipCborMsg() # value
     else:
-      let n = int(s.readAddInfo(ai))
+      let n = s.readLength(ai)
       var i = 0
       while i < n:
         s.skipCborMsg() # key
@@ -689,7 +694,7 @@ proc cborUnpack*[T](s: Stream, val: var set[T]) {.cborRaises, cborTemplate.} =
       s.cborUnpack(x)
       val.incl(x)
   else:
-    let n = int(s.readAddInfo(ai))
+    let n = s.readLength(ai)
     var i = 0
     while i < n:
       var x = default(T)

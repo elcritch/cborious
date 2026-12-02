@@ -42,11 +42,13 @@ assert dec.value == 42
 ### Nimony
 
 The portable suite checks the public `toCbor`, `fromCbor`, `pack`, and `unpack`
-APIs with integers, booleans, text, byte strings, sequences, and plain objects.
+APIs with integers, booleans, text, byte strings, sequences, plain objects, and reference objects.
 It compares the encoded bytes on both compilers, including canonical object
 maps. Nimony callers declare `{.raises: CborException.}` or handle that
 exception in a `try` block. Truncated input reports `CborEndOfBufferError` on
-Nimony. The portable suite covers the core codec. Optional JSON, EDN,
+Nimony. CBOR null and undefined clear a nullable reference. Decoding either into
+a non-null reference raises `CborInvalidHeaderError`. Callers can catch these
+errors and continue. The portable suite covers the core codec. Optional JSON, EDN,
 date/time, typed arrays, and distinct fields remain covered by the Nim 2
 suite. Holey-enum validation uses Nim 2's enum utilities.
 

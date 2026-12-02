@@ -1,18 +1,17 @@
 import cborious
-import std/hashes
+import std/[hashes, tables]
 
 when defined(nimony):
   import std/[assertions, syncio]
 
   template checkCase(name: string, body: untyped) {.untyped.} =
     block:
-      proc runCase() =
-        try:
-          body
-          echo "[OK] ", name
-        except CborException as error:
-          quit name & ": " & error.msg, 1
-      runCase()
+      proc runCase() {.raises: CborException.} = body
+      try:
+        runCase()
+        echo "[OK] ", name
+      except CborException as error:
+        quit name & ": " & error.msg, 1
 
   template expectCodecError(kind, body: untyped) {.untyped.} =
     block:
@@ -47,6 +46,15 @@ type
   WindowInventory = object
     version: uint32
     windows: seq[WindowMetadata]
+
+type Node = ref object
+  value: int
+when defined(nimony):
+  type MaybeNode = nil Node
+else:
+  type MaybeNode = Node
+type Box = object
+  child: MaybeNode
 
 let placement = WindowPlacement(window: 23, x: -1, y: 1, width: 640, height: 480)
 const placementBytes = "\x85\x17\x20\x01\x19\x02\x80\x19\x01\xe0"
@@ -127,6 +135,78 @@ checkCase "streaming preserves boundaries between successive values":
   var flag = false
   stream.unpack(flag)
   assert flag
+
+checkCase "seeking and overwriting preserves the following messages":
+  let s = CborStream.init()
+  s.pack(true)
+  s.pack("a heap-backed string with a long suffix")
+  let original = s.data
+  cborIO(s.setPosition(0))
+  s.pack(false)
+  let afterBool = cborIO(s.getPosition())
+  assert afterBool == 1
+  assert s.data == "\xf4" & original[1 .. ^1]
+  assert original[0] == '\xf5'
+  assert s.unpack(string) == "a heap-backed string with a long suffix"
+
+  # Overwrite in the middle and extend past the old end in the same write.
+  let short = CborStream.init("abcd")
+  cborIO(short.setPosition(1))
+  cborIO(short.write("XY"))
+  assert short.data == "aXYd"
+  cborIO(short.write("123"))
+  assert short.data == "aXY123"
+  let afterWrite = cborIO(short.getPosition())
+  assert afterWrite == 6
+
+checkCase "reference objects round-trip, retain aliases and accept nullable fields":
+  let n = Node(value: 13)
+  assert toCbor(n) == "\x81\x0d"
+  assert fromCbor("\x81\x0d", Node).value == 13
+  var child: MaybeNode = nil
+  assert toCbor(child) == "\xf6"
+  fromCbor("\x81\x0d", child)
+  let alias = child
+  fromCbor("\x81\x0e", child)
+  assert alias != nil and alias.value == 14
+  fromCbor("\xf6", child)
+  assert child == nil
+  assert fromCbor("\xf7", MaybeNode) == nil
+  let nested = fromCbor(toCbor(Box(child: n)), Box).child
+  assert nested != nil and nested.value == 13
+  for bytes in ["\x81\x81\x0d", "\x9f\x81\x0d\xff"]:
+    let nodes = fromCbor(bytes, seq[Node])
+    assert nodes.len == 1 and nodes[0].value == 13
+  let byName = fromCbor("\xa1\x61n\x81\x0d", Table[string, Node])
+  assert byName.hasKey("n") and byName.getOrDefault("n", Node(value: 0)).value == 13
+  when defined(nimony):
+    var destination = Node(value: 17)
+    for bytes in ["\xf6", "\xf7"]:
+      expectCodecError CborInvalidHeaderError:
+        fromCbor(bytes, destination)
+      assert destination.value == 17
+      expectCodecError CborInvalidHeaderError:
+        discard fromCbor(bytes, Node)
+
+checkCase "container sizes are checked before narrowing, including skipped fields":
+  # One past the largest signed 64-bit length, also out of range on 32-bit.
+  const large = "\x80\x00\x00\x00\x00\x00\x00\x00"
+  for header in ["\x9b", "\xbb"]:
+    expectCodecError CborOverflowError:
+      discard fromCbor(header & large, WindowPlacement)
+  expectCodecError CborOverflowError:
+    discard fromCbor("\xbb" & large, Table[string, int])
+  expectCodecError CborOverflowError:
+    discard fromCbor("\x9b" & large, set[uint8])
+  for header in ["\x9b", "\xbb", "\x5b", "\x7b", "\x5f\x5b", "\x7f\x7b"]:
+    expectCodecError CborOverflowError:
+      discard fromCbor("\xa1\x61z" & header & large, WindowPlacement)
+
+checkCase "a caller can recover from a codec error and continue reading":
+  let stream = CborStream.init("\x00\xf5")
+  expectCodecError CborInvalidHeaderError:
+    discard stream.unpack(bool)
+  assert stream.unpack(bool)
 
 checkCase "malformed items report decoder errors":
   expectCodecError CborInvalidHeaderError:
