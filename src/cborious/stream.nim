@@ -1,5 +1,7 @@
 import std/streams
 import std/endians
+import ./types
+include ./effects
 
 # CBORious stream implementation written in nim
 #
@@ -50,47 +52,90 @@ type
 
 const defaultCborEncodingMode*: set[EncodingMode] = {CborObjToArray, CborCheckHoleyEnums}
 
+when defined(nimony):
+  const littleEndianHost = not defined(bigEndian)
+else:
+  const littleEndianHost = system.cpuEndian == littleEndian
+
 {.push gcsafe.}
 
+template cborIO*(body: untyped): untyped {.cborTemplate.} =
+  when defined(nimony):
+    try:
+      body
+    except ErrorCode as error:
+      failCbor(CborException, "CBOR stream I/O failed: " & $error)
+  else:
+    body
+
+template readNumber(s: Stream, T: typedesc, nimReader: untyped): untyped {.cborTemplate.} =
+  when defined(nimony):
+    block:
+      var number = default(T)
+      let count = cborIO(s.readData(addr number, sizeof(T)))
+      if count != sizeof(T):
+        failCbor(CborEndOfBufferError, "truncated CBOR number")
+      number
+  else:
+    nimReader
+
+proc readCborChar*(s: Stream): char {.cborRaises.} =
+  when defined(nimony):
+    result = '\0'
+    if cborIO(s.readData(addr result, 1)) != 1:
+      failCbor(CborEndOfBufferError, "unexpected end of CBOR input")
+  else:
+    result = s.readChar()
+
+proc checkRemaining*(s: Stream, minimum: int) {.cborRaises.} =
+  if s of StringStream and minimum > StringStream(s).data.len - cborIO(s.getPosition()):
+    when defined(nimony):
+      failCbor(CborEndOfBufferError, "truncated CBOR input")
+    else:
+      raise newException(IOError, "truncated CBOR input")
+
 # Endianness-aware utility functions (following msgpack4nim pattern)
-when system.cpuEndian == littleEndian:
-  proc store16*(s: Stream, val: uint16) =
-    var res: typeof(val)
+when littleEndianHost:
+  proc store16*(s: Stream, val: uint16) {.cborRaises.} =
+    var res = default(typeof(val))
     swapEndian16(addr(res), unsafeAddr(val))
-    s.write(res)
-    
-  proc store32*(s: Stream, val: uint32) =
-    var res: typeof(val)
+    cborIO(s.write(res))
+
+  proc store32*(s: Stream, val: uint32) {.cborRaises.} =
+    var res = default(typeof(val))
     swapEndian32(addr(res), unsafeAddr(val))
-    s.write(res)
-    
-  proc store64*(s: Stream, val: uint64) =
-    var res: typeof(val)
+    cborIO(s.write(res))
+
+  proc store64*(s: Stream, val: uint64) {.cborRaises.} =
+    var res = default(typeof(val))
     swapEndian64(addr(res), unsafeAddr(val))
-    s.write(res)
-    
-  proc unstore16*(s: Stream): uint16 =
-    var tmp: uint16 = cast[uint16](s.readInt16)
+    cborIO(s.write(res))
+
+  proc unstore16*(s: Stream): uint16 {.cborRaises.} =
+    var tmp: uint16 = cast[uint16](readNumber(s, int16, s.readInt16()))
+    result = 0
     swapEndian16(addr(result), addr(tmp))
-    
-  proc unstore32*(s: Stream): uint32 =
-    var tmp: uint32 = cast[uint32](s.readInt32)
+
+  proc unstore32*(s: Stream): uint32 {.cborRaises.} =
+    var tmp: uint32 = cast[uint32](readNumber(s, int32, s.readInt32()))
+    result = 0
     swapEndian32(addr(result), addr(tmp))
-    
-  proc unstore64*(s: Stream): uint64 =
-    var tmp: uint64 = cast[uint64](s.readInt64)
+
+  proc unstore64*(s: Stream): uint64 {.cborRaises.} =
+    var tmp: uint64 = cast[uint64](readNumber(s, int64, s.readInt64()))
+    result = 0
     swapEndian64(addr(result), addr(tmp))
 else:
-  proc store16*(s: Stream, val: uint16) = s.write(val)
-  proc store32*(s: Stream, val: uint32) = s.write(val)
-  proc store64*(s: Stream, val: uint64) = s.write(val)
-  proc unstore16*(s: Stream): uint16 = cast[uint16](s.readInt16())
-  proc unstore32*(s: Stream): uint32 = cast[uint32](s.readInt32())
-  proc unstore64*(s: Stream): uint64 = cast[uint64](s.readInt64())
+  proc store16*(s: Stream, val: uint16) {.cborRaises.} = cborIO(s.write(val))
+  proc store32*(s: Stream, val: uint32) {.cborRaises.} = cborIO(s.write(val))
+  proc store64*(s: Stream, val: uint64) {.cborRaises.} = cborIO(s.write(val))
+  proc unstore16*(s: Stream): uint16 {.cborRaises.} = cast[uint16](readNumber(s, int16, s.readInt16()))
+  proc unstore32*(s: Stream): uint32 {.cborRaises.} = cast[uint32](readNumber(s, int32, s.readInt32()))
+  proc unstore64*(s: Stream): uint64 {.cborRaises.} = cast[uint64](readNumber(s, int64, s.readInt64()))
 
 # Extended Endianness-aware utility functions
-when system.cpuEndian == littleEndian:
-  proc storeBE*[T](s: Stream, val: T) =
+when littleEndianHost:
+  proc storeBE*[T](s: Stream, val: T) {.cborRaises, cborTemplate.} =
     when sizeof(T) == 2:
       s.store16(cast[uint16](val))
     elif sizeof(T) == 4:
@@ -99,86 +144,123 @@ when system.cpuEndian == littleEndian:
       s.store64(cast[uint64](val))
     else: {.error: "unsupported size: " & $sizeof(T) & " for: " & $(T).}
 
-  proc unstoreBE*[T](s: Stream, tp: typedesc[T]): T =
+  proc unstoreBE*[T](s: Stream, tp: typedesc[T]): T {.cborRaises, cborTemplate.} =
     when sizeof(T) == 2:
-      cast[T](s.readInt16)
+      cast[T](readNumber(s, int16, s.readInt16()))
     elif sizeof(T) == 4:
-      cast[T](s.readInt32)
+      cast[T](readNumber(s, int32, s.readInt32()))
     elif sizeof(T) == 8:
-      cast[T](s.readInt64)
-    else: {.error: "unsupported size: " & $(sizeof(T)).}
+      cast[T](readNumber(s, int64, s.readInt64()))
+    else:
+      when defined(nimony):
+        failCbor(CborInvalidArgError, "unsupported CBOR number size")
+      else:
+        {.error: "unsupported size: " & $(sizeof(T)).}
 else:
-  proc storeBE*[T](s: Stream, val: T) = s.write(val)
-  proc unstoreBE*[T](s: Stream, tp: typedesc[T]): T =
+  proc storeBE*[T](s: Stream, val: T) {.cborRaises, cborTemplate.} = cborIO(s.write(val))
+  proc unstoreBE*[T](s: Stream, tp: typedesc[T]): T {.cborRaises, cborTemplate.} =
     when sizeof(T) == 2:
       cast[T](s.unstore16())
     elif sizeof(T) == 4:
       cast[T](s.unstore32())
     elif sizeof(T) == 8:
       cast[T](s.unstore64())
-    else: {.error: "unsupported size: " & $(sizeof(T)).}
+    else:
+      when defined(nimony):
+        failCbor(CborInvalidArgError, "unsupported CBOR number size")
+      else:
+        {.error: "unsupported size: " & $(sizeof(T)).}
 
-when system.cpuEndian == bigEndian:
-  proc storeLE*[T](s: Stream, val: T) =
+when not littleEndianHost:
+  proc storeLE*[T](s: Stream, val: T) {.cborRaises, cborTemplate.} =
     when sizeof(T) == 2:
       s.store16(cast[uint16](val))
     elif sizeof(T) == 4:
       s.store32(cast[uint32](val))
     elif sizeof(T) == 8:
       s.store64(cast[uint64](val))
-    else: {.error: "unsupported size: " & $(sizeof(T)).}
+    else:
+      when defined(nimony):
+        failCbor(CborInvalidArgError, "unsupported CBOR number size")
+      else:
+        {.error: "unsupported size: " & $(sizeof(T)).}
 
-  proc unstoreLE*[T](s: Stream, tp: typedesc[T]): T =
+  proc unstoreLE*[T](s: Stream, tp: typedesc[T]): T {.cborRaises, cborTemplate.} =
     when sizeof(T) == 2:
       cast[T](s.unstore16())
     elif sizeof(T) == 4:
       cast[T](s.unstore32())
     elif sizeof(T) == 8:
       cast[T](s.unstore64())
-    else: {.error: "unsupported size: " & $(sizeof(T)).}
+    else:
+      when defined(nimony):
+        failCbor(CborInvalidArgError, "unsupported CBOR number size")
+      else:
+        {.error: "unsupported size: " & $(sizeof(T)).}
 else:
-  proc storeLE*[T](s: Stream, val: T) = s.write(val)
-  proc unstoreLE*[T](s: Stream, tp: typedesc[T]): T =
+  proc storeLE*[T](s: Stream, val: T) {.cborRaises, cborTemplate.} = cborIO(s.write(val))
+  proc unstoreLE*[T](s: Stream, tp: typedesc[T]): T {.cborRaises, cborTemplate.} =
     when sizeof(T) == 2:
       cast[T](s.unstore16())
     elif sizeof(T) == 4:
       cast[T](s.unstore32())
     elif sizeof(T) == 8:
       cast[T](s.unstore64())
-    else: {.error: "unsupported size: " & $(sizeof(T)).}
+    else:
+      when defined(nimony):
+        failCbor(CborInvalidArgError, "unsupported CBOR number size")
+      else:
+        {.error: "unsupported size: " & $(sizeof(T)).}
 
 
 proc init*(x: typedesc[CborStream], data: sink string, encodingMode = defaultCborEncodingMode): CborStream =
   ## Initialize a CborStream backed by the provided string buffer.
-  result = new x
-  var ss = newStringStream()
-  result.data = data
+  result = CborStream(data: data)
+  let ss = newStringStream()
   result.closeImpl = ss.closeImpl
   result.atEndImpl = ss.atEndImpl
   result.setPositionImpl = ss.setPositionImpl
   result.getPositionImpl = ss.getPositionImpl
   result.readDataStrImpl = ss.readDataStrImpl
-  when nimvm:
-    discard
-  else:
+  when defined(nimony):
     result.readDataImpl = ss.readDataImpl
     result.peekDataImpl = ss.peekDataImpl
     result.writeDataImpl = ss.writeDataImpl
+  else:
+    when nimvm:
+      discard
+    else:
+      result.readDataImpl = ss.readDataImpl
+      result.peekDataImpl = ss.peekDataImpl
+      result.writeDataImpl = ss.writeDataImpl
   result.encodingMode = {}
 
 proc init*(x: typedesc[CborStream], cap: int = 0): CborStream =
   ## Initialize a CborStream with capacity.
   result = init(x, newStringOfCap(cap))
 
-proc readExactStr*(s: Stream, length: int): string =
-  ## Reads a string from a stream, like `Stream.readStr`, but raises IOError if it's truncated.
-  result = readStr(s, length)
-  if result.len != length: raise newException(IOError, "string len mismatch")
+proc readExactStr*(s: Stream, length: int, str: var string) {.cborRaises.} =
+  ## Reads exactly length bytes from a stream.
+  when defined(nimony):
+    if length < 0:
+      failCbor(CborInvalidArgError, "negative CBOR string length")
+  s.checkRemaining(length)
+  when defined(nimony):
+    cborIO(readStr(s, length, str))
+    if str.len != length:
+      failCbor(CborEndOfBufferError, "truncated CBOR string")
+  else:
+    readStr(s, length, str)
+    if str.len != length:
+      raise newException(IOError, "string len mismatch")
 
-proc readExactStr*(s: Stream, length: int, str: var string) =
-  ## Reads a string from a stream, like `Stream.readStr`, but raises IOError if it's truncated.
-  readStr(s, length, str)
-  if str.len != length: raise newException(IOError, "string len mismatch")
+proc readExactStr*(s: Stream, length: int): string {.cborRaises.} =
+  result = ""
+  s.readExactStr(length, result)
 
 proc encodingMode*(s: CborStream): var set[EncodingMode] =
   s.encodingMode
+
+when defined(nimony):
+  proc `encodingMode=`*(s: CborStream, mode: set[EncodingMode]) =
+    s.encodingMode = mode

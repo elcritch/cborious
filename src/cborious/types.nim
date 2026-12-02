@@ -14,11 +14,31 @@ type
 
   CborTag* = distinct uint64
 
-  CborException* = object of CatchableError
-  CborEndOfBufferError* = object of CborException
-  CborInvalidHeaderError* = object of CborException
-  CborInvalidArgError* = object of CborException
-  CborOverflowError* = object of CborException
+when defined(nimony):
+  type
+    CborException* = ref object of Exception
+    CborEndOfBufferError* = ref object of CborException
+    CborInvalidHeaderError* = ref object of CborException
+    CborInvalidArgError* = ref object of CborException
+    CborOverflowError* = ref object of CborException
+else:
+  type
+    CborException* = object of CatchableError
+    CborEndOfBufferError* = object of CborException
+    CborInvalidHeaderError* = object of CborException
+    CborInvalidArgError* = object of CborException
+    CborOverflowError* = object of CborException
+
+when defined(nimony):
+  {.pragma: cborTemplate, untyped.}
+else:
+  {.pragma: cborTemplate.}
+
+template failCbor*(kind, message: untyped) {.cborTemplate.} =
+  when defined(nimony):
+    raise kind(msg: message)
+  else:
+    raise newException(kind, message)
 
 
 const
